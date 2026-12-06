@@ -4,6 +4,7 @@
 #include "Configuration/Properties/ConfigPropertyInteger.h"
 #include "Engine/GameInstance.h"
 #include "EnhancedInputComponent.h"
+#include "Framework/Application/SlateApplication.h"
 #include "FGPlayerController.h"
 #include "FGCharacterPlayer.h"
 #include "Module/GameInstanceModuleManager.h"
@@ -14,6 +15,11 @@
 
 #define LOCTEXT_NAMESPACE "InstantVolumeReducer"
 DEFINE_LOG_CATEGORY_STATIC(LogInstantVolumeReducer, Log, All);
+
+namespace
+{
+    constexpr TCHAR MasterVolumeParameter[] = TEXT("Menu_Volume_Master");
+}
 
 bool UInstantVolumeReducerSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
@@ -32,6 +38,11 @@ void UInstantVolumeReducerSubsystem::Initialize(FSubsystemCollectionBase& Collec
         this, &UInstantVolumeReducerSubsystem::OnPlayerInputInitialized);
     InputDestroyedHandle = AFGCharacterPlayer::OnPlayerInputDestroyed.AddUObject(
         this, &UInstantVolumeReducerSubsystem::OnPlayerInputDestroyed);
+    if (FSlateApplication::IsInitialized())
+    {
+        ApplicationActivationHandle = FSlateApplication::Get().OnApplicationActivationStateChanged().AddUObject(
+            this, &UInstantVolumeReducerSubsystem::OnApplicationActivationChanged);
+    }
 }
 
 void UInstantVolumeReducerSubsystem::OnPlayerInputInitialized(AFGCharacterPlayer* Character, UInputComponent* InputComponent)
@@ -81,7 +92,7 @@ bool UInstantVolumeReducerSubsystem::CaptureNormalVolume()
     auto* Audio = FAkAudioDevice::Get();
     auto Scope = AK::SoundEngine::Query::RTPCValue_Global;
     float Value = 0.f;
-    if (!Audio || Audio->GetRTPCValue(TEXT("Menu_Volume_Master"), AK_INVALID_GAME_OBJECT,
+    if (!Audio || Audio->GetRTPCValue(MasterVolumeParameter, AK_INVALID_GAME_OBJECT,
         AK_INVALID_PLAYING_ID, Value, Scope) != AK_Success || !FMath::IsFinite(Value))
     {
         UE_LOG(LogInstantVolumeReducer, Warning, TEXT("Could not read the live master volume; leaving audio unchanged"));
@@ -93,7 +104,6 @@ bool UInstantVolumeReducerSubsystem::CaptureNormalVolume()
 
 void UInstantVolumeReducerSubsystem::OnMasterVolumeUpdated()
 {
-    // The original game callback has applied the user's new normal volume.
     if (bEnabled && CaptureNormalVolume()) RefreshVolume();
 }
 
@@ -103,10 +113,38 @@ void UInstantVolumeReducerSubsystem::RefreshVolume()
     if (auto* Audio = FAkAudioDevice::Get())
     {
         const float Target = NormalMasterVolume * (bEnabled ? 1.f - GetReduction() / 100.f : 1.f);
-        const auto Result = Audio->SetRTPCValue(TEXT("Menu_Volume_Master"), Target, 0, nullptr);
+        const auto Result = Audio->SetRTPCValue(MasterVolumeParameter, Target, 0, nullptr);
         if (Result != AK_Success)
             UE_LOG(LogInstantVolumeReducer, Warning, TEXT("Master volume update failed: %d"), static_cast<int32>(Result));
     }
+}
+
+void UInstantVolumeReducerSubsystem::OnApplicationActivationChanged(bool bIsActive)
+{
+    CancelFocusRestore();
+    if (bIsActive && bEnabled)
+    {
+        // Give the game's foreground audio update time to restore normal volume first.
+        FocusRestoreHandle = FTSTicker::GetCoreTicker().AddTicker(
+            FTickerDelegate::CreateUObject(this, &UInstantVolumeReducerSubsystem::ReapplyVolumeAfterFocus), 0.1f);
+    }
+}
+
+void UInstantVolumeReducerSubsystem::CancelFocusRestore()
+{
+    if (FocusRestoreHandle.IsValid())
+    {
+        FTSTicker::RemoveTicker(FocusRestoreHandle);
+        FocusRestoreHandle.Reset();
+    }
+}
+
+bool UInstantVolumeReducerSubsystem::ReapplyVolumeAfterFocus(float)
+{
+    FocusRestoreHandle.Reset();
+    if (bEnabled && FSlateApplication::IsInitialized() && FSlateApplication::Get().IsActive())
+        RefreshVolume();
+    return false;
 }
 
 void UInstantVolumeReducerSubsystem::OnReductionChanged() { if (bEnabled) RefreshVolume(); }
@@ -116,6 +154,7 @@ void UInstantVolumeReducerSubsystem::Toggle()
     if (!Controller.IsValid() || GetWorld()->IsPaused()) return;
     if (!bEnabled && !CaptureNormalVolume()) return;
     bEnabled = !bEnabled;
+    if (!bEnabled) CancelFocusRestore();
     RefreshVolume();
     if (auto* GameUI = Controller->GetGameUI())
     {
@@ -144,6 +183,9 @@ void UInstantVolumeReducerSubsystem::DetachInput()
 
 void UInstantVolumeReducerSubsystem::Deinitialize()
 {
+    if (FSlateApplication::IsInitialized() && ApplicationActivationHandle.IsValid())
+        FSlateApplication::Get().OnApplicationActivationStateChanged().Remove(ApplicationActivationHandle);
+    CancelFocusRestore();
     AFGCharacterPlayer::OnPlayerInputInitialized.Remove(InputInitializedHandle);
     AFGCharacterPlayer::OnPlayerInputDestroyed.Remove(InputDestroyedHandle);
     if (bEnabled) { bEnabled = false; RefreshVolume(); }

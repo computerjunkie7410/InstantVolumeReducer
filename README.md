@@ -8,5 +8,6 @@ Requires SML **3.12.1** and Satisfactory build **520140 or newer**, compatible w
 - Configure **5–95%** in **Mods > Instant Volume Reducer** (main menu or pause menu).
 - Rebind **Toggle volume reducer** under **Options > Controls > Instant Volume Reducer**.
 - Changes to reduction intensity apply immediately while enabled.
+- If the reducer is enabled, the reduction is reapplied when you switch back to Satisfactory.
 - The normal master-volume preference is preserved. Disabling the reducer or leaving the session restores normal volume.
 - Only your local audio is affected; other players' audio and your savegame are unchanged.

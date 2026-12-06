@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "Module/GameInstanceModule.h"
 #include "InstantVolumeReducerSubsystem.generated.h"
@@ -38,6 +39,9 @@ public:
 private:
     bool CaptureNormalVolume();
     void RefreshVolume();
+    void OnApplicationActivationChanged(bool bIsActive);
+    void CancelFocusRestore();
+    bool ReapplyVolumeAfterFocus(float DeltaTime);
     void Toggle();
     void DetachInput();
     void OnPlayerInputInitialized(AFGCharacterPlayer* Character, UInputComponent* InputComponent);
@@ -51,6 +55,8 @@ private:
     uint32 InputBindingHandle = 0;
     UPROPERTY() TObjectPtr<class UConfigPropertyInteger> ReductionProperty;
     TWeakObjectPtr<AFGPlayerController> Controller;
+    FDelegateHandle ApplicationActivationHandle;
+    FTSTicker::FDelegateHandle FocusRestoreHandle;
     FDelegateHandle InputInitializedHandle;
     FDelegateHandle InputDestroyedHandle;
 };
